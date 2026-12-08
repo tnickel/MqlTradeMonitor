@@ -16,6 +16,10 @@
 	<description>Server for monitoring MetaTrader trades</description>
 	<properties>
 		<java.version>17</java.version>
+		<!-- Hibernate 6.3.1 (Spring Boot 3.2.0 default) closes the getGeneratedKeys statement
+		     twice on IDENTITY inserts; H2 then throws/logs "The object is already closed [90007]"
+		     on every insert. 6.4.4.Final (the version Spring Boot 3.2.3+ ships) fixes this. -->
+		<hibernate.version>6.4.4.Final</hibernate.version>
 	</properties>
 	<dependencies>
 		<dependency>

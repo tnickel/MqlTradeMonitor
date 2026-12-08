@@ -5,13 +5,15 @@ import de.trademonitor.repository.BannedIpRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -25,8 +27,14 @@ public class IpGeolocationService {
 
     private final RestTemplate restTemplate = new RestTemplate();
 
-    // Cache of currently banned IPs to avoid incrementing attack count continuously
-    private final Set<String> knownCurrentlyBannedIps = new HashSet<>();
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    /** lastSeen of a still-banned IP is refreshed at most this often (avoids rewriting every row every 5 min). */
+    private static final long LAST_SEEN_REFRESH_MINUTES = 60;
+
+    /** New IPs (after the rate-limited geo lookup) are persisted in batches of this size. */
+    private static final int NEW_IP_BATCH_SIZE = 25;
 
     private volatile boolean syncRunning = false;
     private volatile int syncTotal = 0;
@@ -89,77 +97,98 @@ public class IpGeolocationService {
 
     /**
      * Process a list of currently banned IPs from Fail2Ban.
-     * Rate-limited locally to respect ip-api limit (45 req / min) -> ~1.5s per new IP.
+     *
+     * Performance: the table is loaded once and compared in memory (no query per IP).
+     * All updates of existing rows run in ONE transaction (TransactionTemplate, so it
+     * also works when called from inside this class) and only rows that really changed
+     * are written. lastSeen of a still-banned IP is refreshed at most once per
+     * {@link #LAST_SEEN_REFRESH_MINUTES}. New IPs need a rate-limited HTTP lookup and
+     * are therefore resolved outside the transaction and stored in small batches.
      */
     public void processBannedIps(List<String> currentBannedIps) {
         lastF2bCount = currentBannedIps.size();
-        if (syncRunning) return; // Prevent concurrent syncs
-        
-        try {
+        synchronized (this) {
+            if (syncRunning) return; // Prevent concurrent syncs
             syncRunning = true;
-            syncTotal = currentBannedIps.size();
-            syncProcessed = 0;
+        }
 
-            Set<String> newCurrentlyBanned = new HashSet<>(currentBannedIps);
-
-            // Mark all as NOT currently banned in DB, we'll update the ones that are
-            List<BannedIpEntity> allDbIps = bannedIpRepository.findAll();
-            for (BannedIpEntity entity : allDbIps) {
-                if (entity.isCurrentlyBanned() && !newCurrentlyBanned.contains(entity.getIpAddress())) {
-                    entity.setCurrentlyBanned(false);
-                    bannedIpRepository.save(entity);
-                }
-            }
-
+        try {
+            Set<String> newCurrentlyBanned = new HashSet<>();
             for (String ip : currentBannedIps) {
-                if (ip == null || ip.isBlank()) {
-                    syncProcessed++;
-                    continue;
+                if (ip != null && !ip.isBlank()) {
+                    newCurrentlyBanned.add(ip.trim());
                 }
-                
-                Optional<BannedIpEntity> existingOpt = bannedIpRepository.findByIpAddress(ip);
-
-                if (existingOpt.isPresent()) {
-                    BannedIpEntity existing = existingOpt.get();
-                    existing.setLastSeen(LocalDateTime.now());
-                    existing.setCurrentlyBanned(true);
-
-                    // If it wasn't in our local "known currently banned" cache, it's a new ban event for this IP
-                    if (!knownCurrentlyBannedIps.contains(ip)) {
-                        existing.setAttackCount(existing.getAttackCount() + 1);
-                    }
-                    
-                    bannedIpRepository.save(existing);
-                } else {
-                    // New IP, need to look up
-                    IpApiResponse response = lookupIp(ip);
-                    BannedIpEntity newEntity = new BannedIpEntity(ip);
-                    
-                    if (response != null && "success".equals(response.status)) {
-                        newEntity.setCountry(response.country);
-                        newEntity.setCity(response.city);
-                        newEntity.setLatitude(response.lat);
-                        newEntity.setLongitude(response.lon);
-                        newEntity.setIsp(response.isp);
-                        newEntity.setOrg(response.org);
-                    }
-                    
-                    bannedIpRepository.save(newEntity);
-
-                    // Sleep to respect rate limits (45 req / min => ~1.33s per req)
-                    try {
-                        Thread.sleep(1500);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
-                }
-                syncProcessed++;
             }
+            syncTotal = currentBannedIps.size();
+            syncProcessed = currentBannedIps.size() - newCurrentlyBanned.size();
 
-            // Update local cache
-            knownCurrentlyBannedIps.clear();
-            knownCurrentlyBannedIps.addAll(newCurrentlyBanned);
-            
+            LocalDateTime now = LocalDateTime.now();
+            LocalDateTime lastSeenThreshold = now.minusMinutes(LAST_SEEN_REFRESH_MINUTES);
+
+            // 1) One transaction: load all rows once, update existing ones via dirty checking.
+            List<String> newIps = transactionTemplate.execute(status -> {
+                Map<String, BannedIpEntity> byIp = new HashMap<>();
+                for (BannedIpEntity entity : bannedIpRepository.findAll()) {
+                    byIp.put(entity.getIpAddress(), entity);
+                    if (entity.isCurrentlyBanned() && !newCurrentlyBanned.contains(entity.getIpAddress())) {
+                        entity.setCurrentlyBanned(false);
+                    }
+                }
+
+                List<String> missing = new ArrayList<>();
+                for (String ip : newCurrentlyBanned) {
+                    BannedIpEntity existing = byIp.get(ip);
+                    if (existing == null) {
+                        missing.add(ip);
+                        continue;
+                    }
+                    if (!existing.isCurrentlyBanned()) {
+                        // Was not banned at the last sync -> new ban event for this IP
+                        existing.setCurrentlyBanned(true);
+                        existing.setAttackCount(existing.getAttackCount() + 1);
+                        existing.setLastSeen(now);
+                    } else if (existing.getLastSeen() == null || existing.getLastSeen().isBefore(lastSeenThreshold)) {
+                        existing.setLastSeen(now);
+                    }
+                    syncProcessed++;
+                }
+                return missing; // managed entities are flushed on commit, unchanged ones are not written
+            });
+
+            // 2) New IPs: geo lookup (rate limited, outside any transaction), stored in batches.
+            List<BannedIpEntity> batch = new ArrayList<>();
+            for (String ip : newIps) {
+                IpApiResponse response = lookupIp(ip);
+                BannedIpEntity newEntity = new BannedIpEntity(ip);
+                if (response != null && "success".equals(response.status)) {
+                    newEntity.setCountry(response.country);
+                    newEntity.setCity(response.city);
+                    newEntity.setLatitude(response.lat);
+                    newEntity.setLongitude(response.lon);
+                    newEntity.setIsp(response.isp);
+                    newEntity.setOrg(response.org);
+                }
+                batch.add(newEntity);
+                syncProcessed++;
+
+                if (batch.size() >= NEW_IP_BATCH_SIZE) {
+                    bannedIpRepository.saveAll(batch); // saveAll runs in a single transaction
+                    batch.clear();
+                }
+
+                // Sleep to respect rate limits (45 req / min => ~1.33s per req)
+                try {
+                    Thread.sleep(1500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            if (!batch.isEmpty()) {
+                bannedIpRepository.saveAll(batch);
+            }
+        } catch (Exception e) {
+            System.err.println("[IpGeolocationService] Banned IP sync failed: " + e.getMessage());
         } finally {
             syncRunning = false;
         }
