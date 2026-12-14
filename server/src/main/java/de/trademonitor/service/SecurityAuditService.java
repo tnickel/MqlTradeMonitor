@@ -296,7 +296,10 @@ public class SecurityAuditService {
             8443,  // WildFly HTTPS
             9990,  // WildFly Management
             9999,  // WildFly remote debug
-            5432   // PostgreSQL
+            5432,  // PostgreSQL
+            5349,  // Meet (LiveKit) - TURN over TLS
+            7880,  // Meet (LiveKit) - HTTP/WebSocket Signaling
+            7881   // Meet (LiveKit) - WebRTC over TCP
     );
 
     private void checkOpenPorts(SecurityAuditDto dto) throws Exception {
