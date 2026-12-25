@@ -10,7 +10,7 @@ Whenever asked to bump version, recompile, deploy, or distribute MQL4/MQL5 EAs:
 
 2. **Kompilierung:**
    - MQL5 EA: Compile locally with `C:\Forex\Mt5\TickmillLifeMql5\metaeditor64.exe`.
-   - MQL4 EA: Compile remotely via SSH (`192.168.178.164`, User `tnickel`, Password `terminator`) using `C:\Users\trader3\Forex\Mt4\Tickmill344\metaeditor.exe`.
+   - MQL4 EA: Compile remotely via SSH (`192.168.178.164`, User `tnickel`; Passwort steht nicht im Repo, da es oeffentlich ist: beim Nutzer erfragen oder SSH-Key verwenden) using `C:\Users\trader3\Forex\Mt4\Tickmill344\metaeditor.exe`.
 
 3. **Contabo Server Auto-Update:**
    - SCP `.ex5`, `.ex5.version`, `.ex4`, `.ex4.version` to Contabo server (`84.46.247.222`, Key: `C:\Users\tnickel\.ssh\contabo_key`) into `/opt/wildfly/bin/updates/` and `/opt/wildfly/standalone/updates/`.

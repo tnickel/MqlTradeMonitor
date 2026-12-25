@@ -103,6 +103,11 @@ Um Caching-Probleme durch Browser und Reverse-Proxys (z.B. Nginx/Caddy) zu umgeh
 ### 3.5 Magic Drawdowns (`DrawdownScreen`)
 - Zeigt eine aggregierte Live-Übersicht aller Strategien (Magic Numbers), die sich aktuell im Drawdown befinden, sortiert nach der Höhe des Drawdowns in %.
 
+### 3.6 Besucher-Analyse (`VisitorAnalyticsScreen`)
+- Öffnet die geschützte Statistikseite in einer WebView. Beim ersten Aufruf fragt die App nach Benutzername und Passwort dieser Seite.
+- Die Zugangsdaten werden verschlüsselt auf dem Gerät gespeichert, sofern beim Login "Zugangsdaten merken" aktiv ist. Lehnt der Server sie später ab (z. B. nach einem Passwortwechsel), fragt die App erneut.
+- **Zugangsdaten gehören nie in den Quellcode:** Sie wären im öffentlichen Repo und in jeder APK auslesbar.
+
 ---
 
 ## 4. Build- & Deployment-Anleitung

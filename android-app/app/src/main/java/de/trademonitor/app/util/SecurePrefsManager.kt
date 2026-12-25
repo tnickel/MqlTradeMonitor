@@ -14,6 +14,8 @@ object SecurePrefsManager {
     private const val KEY_SERVER_URL = "server_url"
     private const val KEY_USERNAME = "username"
     private const val KEY_PASSWORD = "password"
+    private const val KEY_ANALYTICS_USERNAME = "analytics_username"
+    private const val KEY_ANALYTICS_PASSWORD = "analytics_password"
     private const val KEY_REMEMBER = "remember_credentials"
     private const val DEFAULT_SERVER_URL = "https://monitor.tnickel-ki.de"
 
@@ -92,11 +94,30 @@ object SecurePrefsManager {
         }
     }
 
+    /** Login for the visitor statistics page, or null if none is stored. */
+    fun getAnalyticsCredentials(context: Context): Pair<String, String>? {
+        val securePrefs = getSecurePrefs(context)
+        val username = securePrefs.getString(KEY_ANALYTICS_USERNAME, null) ?: return null
+        val password = securePrefs.getString(KEY_ANALYTICS_PASSWORD, null) ?: return null
+        return Pair(username, password)
+    }
+
+    /** Only stored if the user has chosen to have credentials remembered. */
+    fun saveAnalyticsCredentials(context: Context, username: String, password: String) {
+        if (!isRememberEnabled(context)) return
+        getSecurePrefs(context).edit()
+            .putString(KEY_ANALYTICS_USERNAME, username)
+            .putString(KEY_ANALYTICS_PASSWORD, password)
+            .apply()
+    }
+
     fun clearSavedCredentials(context: Context) {
         try {
             getSecurePrefs(context).edit()
                 .remove(KEY_USERNAME)
                 .remove(KEY_PASSWORD)
+                .remove(KEY_ANALYTICS_USERNAME)
+                .remove(KEY_ANALYTICS_PASSWORD)
                 .apply()
         } catch (e: Exception) {
             Log.e(TAG, "Error clearing saved credentials", e)

@@ -10,6 +10,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
@@ -20,13 +21,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import de.trademonitor.app.ui.theme.*
+import de.trademonitor.app.util.SecurePrefsManager
 
 private const val VISITOR_ANALYTICS_URL = "https://tnickel-ki.de/analytics/visitors.html"
-private const val ADMIN_USER = "admin"
-private const val ADMIN_TOKEN = "Zm3540contabo!"
+// The login is only ever offered to these hosts
+private val VISITOR_ANALYTICS_HOSTS = setOf("tnickel-ki.de", "www.tnickel-ki.de")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -39,6 +43,26 @@ fun VisitorAnalyticsScreen(
     var isLoading by remember { mutableStateOf(true) }
     var hasError by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    // Set while the server waits for a login that has to be entered by the user
+    var pendingAuth by remember { mutableStateOf<HttpAuthHandler?>(null) }
+    var loginRejected by remember { mutableStateOf(false) }
+
+    pendingAuth?.let { handler ->
+        AnalyticsLoginDialog(
+            initialUsername = SecurePrefsManager.getAnalyticsCredentials(context)?.first ?: "",
+            rejected = loginRejected,
+            onLogin = { username, password ->
+                pendingAuth = null
+                SecurePrefsManager.saveAnalyticsCredentials(context, username, password)
+                handler.proceed(username, password)
+            },
+            onCancel = {
+                pendingAuth = null
+                handler.cancel()
+                onBackClick()
+            }
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -97,20 +121,11 @@ fun VisitorAnalyticsScreen(
                                 super.onPageStarted(view, url, favicon)
                                 isLoading = true
                                 hasError = false
-                                // Pre-inject admin token into sessionStorage so analytics-auth.js doesn't show in-page modal
-                                view?.evaluateJavascript(
-                                    "sessionStorage.setItem('analytics_admin_token', '$ADMIN_TOKEN');",
-                                    null
-                                )
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 isLoading = false
-                                view?.evaluateJavascript(
-                                    "sessionStorage.setItem('analytics_admin_token', '$ADMIN_TOKEN');",
-                                    null
-                                )
                             }
 
                             override fun onReceivedError(
@@ -132,8 +147,21 @@ fun VisitorAnalyticsScreen(
                                 host: String?,
                                 realm: String?
                             ) {
-                                // Auto-authenticate Nginx Basic Auth with admin credentials
-                                handler?.proceed(ADMIN_USER, ADMIN_TOKEN)
+                                if (handler == null) return
+                                if (host !in VISITOR_ANALYTICS_HOSTS) {
+                                    handler.cancel()
+                                    return
+                                }
+                                // False once the server has rejected a login for this request
+                                val firstAttempt = handler.useHttpAuthUsernamePassword()
+                                val saved = SecurePrefsManager.getAnalyticsCredentials(ctx)
+                                if (firstAttempt && saved != null) {
+                                    handler.proceed(saved.first, saved.second)
+                                } else {
+                                    pendingAuth?.cancel()
+                                    loginRejected = !firstAttempt
+                                    pendingAuth = handler
+                                }
                             }
                         }
 
@@ -191,4 +219,50 @@ fun VisitorAnalyticsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun AnalyticsLoginDialog(
+    initialUsername: String,
+    rejected: Boolean,
+    onLogin: (String, String) -> Unit,
+    onCancel: () -> Unit
+) {
+    var username by remember { mutableStateOf(initialUsername) }
+    var password by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Anmeldung Besucher-Analyse") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (rejected) {
+                    Text("Benutzername oder Passwort ist falsch.", color = NeonRed)
+                }
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Benutzername") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Passwort") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onLogin(username.trim(), password) },
+                enabled = username.isNotBlank() && password.isNotEmpty()
+            ) { Text("Anmelden") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text("Abbrechen") }
+        }
+    )
 }

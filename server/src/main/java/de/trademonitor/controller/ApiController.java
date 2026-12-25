@@ -605,9 +605,9 @@ public class ApiController {
     @GetMapping("/latest-version")
     public ResponseEntity<?> getLatestVersion() {
         return ResponseEntity.ok(Map.of(
-                 "versionCode", 14,
-                 "versionName", "2.3",
-                 "downloadUrl", "https://monitor.tnickel-ki.de/trademonitor_v2.3.apk"
+                 "versionCode", 15,
+                 "versionName", "2.4",
+                 "downloadUrl", "https://monitor.tnickel-ki.de/trademonitor_v2.4.apk"
         ));
     }
 
