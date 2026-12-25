@@ -617,6 +617,23 @@ public class GlobalConfigService {
         this.cachedSyncAlarmDelayMins = syncAlarmDelayMins;
     }
 
+    public static final String KEY_SIREN_MUTED_UNTIL = "SIREN_MUTED_UNTIL";
+
+    /**
+     * End of the manual siren pause as epoch millis, or 0 if none is stored.
+     * An unreadable value counts as "no pause" so the siren stays armed.
+     */
+    public long getSirenMutedUntil() {
+        return repository.findById(KEY_SIREN_MUTED_UNTIL).map(e -> {
+            try { return Long.parseLong(e.getConfValue()); }
+            catch (NumberFormatException ex) { return 0L; }
+        }).orElse(0L);
+    }
+
+    public void saveSirenMutedUntil(long epochMillis) {
+        repository.save(new GlobalConfigEntity(KEY_SIREN_MUTED_UNTIL, String.valueOf(epochMillis)));
+    }
+
     // --- Sync Exemptions ---
 
     public static final String KEY_SYNC_EXEMPT_MAGIC_NUMBERS = "SYNC_EXEMPT_MAGIC_NUMBERS";

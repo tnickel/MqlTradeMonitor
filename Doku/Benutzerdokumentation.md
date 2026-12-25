@@ -75,6 +75,14 @@ Sollte die Trade-Synchronisation fehlschlagen (z. B. ein Trade wurde auf dem Rea
 ### 3.5 System Status & Wartungsmodus
 Das Dashboard verfügt über eine permanente System-Status-Kachel, die Auskunft über den Gesundheitszustand des Servers liefert. Befindet sich der Server durch kürzliche Wartungsarbeiten (z.B. Einspielen von Updates auf dem Contabo-Server) im Wartungsmodus, erscheint ein massives rotes Banner **"🔥 WARTUNGSMODUS AKTIV"** auf der Hauptseite. In dieser Zeit bleiben bestehende MetaTrader-Verbindungen unangetastet, jedoch können Daten im Dashboard leicht verzögert dargestellt werden. Die Kachel verfärbt sich passend dazu blau mit der Kennzeichnung "⚙️ Wartungsmodus".
 
+### 3.6 Sirene pausieren
+An Feiertagen oder bei Wartungsarbeiten kann ein Admin die Sirene vorübergehend stummschalten: System-Status-Kachel anklicken → **"🔕 Sirene pausieren"** → **1 bis 5 Tage** wählen.
+
+- Ein Tag entspricht 24 Stunden ab dem Klick. Das Ende steht danach über den Buttons ("Sirene pausiert bis …").
+- Danach schaltet sich die Sirene **automatisch wieder ein**, auch nach einem Server-Neustart. Besteht dann noch ein Alarm, ertönt sie innerhalb einer Minute.
+- **"🔔 Sirene jetzt wieder einschalten"** beendet die Pause vorzeitig.
+- Die Pause gilt für **alle** Alarmquellen, betrifft aber nur die Sirene: E-Mail, Telegram und Dashboard melden weiter. "Sirene Testen" funktioniert auch während der Pause.
+
 ---
 
 ## 4. Offene Trades

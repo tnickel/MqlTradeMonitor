@@ -212,6 +212,36 @@ public class DashboardController {
     }
 
     /**
+     * Pauses the siren for 1 to 5 days; it re-arms itself afterwards.
+     */
+    @PostMapping("/api/siren-pause")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> pauseSiren(@AuthenticationPrincipal CustomUserDetails userDetails,
+            @RequestParam int days) {
+        if (!isAdmin(userDetails)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("message", "Nur der Admin darf die Sirene pausieren."));
+        }
+        if (days < de.trademonitor.service.HomeyService.MIN_MUTE_DAYS
+                || days > de.trademonitor.service.HomeyService.MAX_MUTE_DAYS) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("message", "Die Sirene kann nur für 1 bis 5 Tage pausiert werden."));
+        }
+        return ResponseEntity.ok(Map.of("sirenPausedUntil", homeyService.pauseSiren(days)));
+    }
+
+    @PostMapping("/api/siren-pause/clear")
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> resumeSiren(@AuthenticationPrincipal CustomUserDetails userDetails) {
+        if (!isAdmin(userDetails)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("message", "Nur der Admin darf die Sirene einschalten."));
+        }
+        homeyService.resumeSiren();
+        return ResponseEntity.ok(Map.of("sirenPausedUntil", 0L));
+    }
+
+    /**
      * Main dashboard showing all accounts.
      */
     @GetMapping("/mobile/drawdown")
@@ -2089,7 +2119,8 @@ public class DashboardController {
             }
             serverDetails.put("healthProblems", serverHealthMonitorService.getLastProblems());
             serverDetails.put("syncStatus", syncMetrics.get("status"));
-            
+            serverDetails.put("sirenPausedUntil", homeyService.getSirenPausedUntil());
+
             result.put("server", serverDetails);
         }
         

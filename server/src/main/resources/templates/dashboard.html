@@ -550,9 +550,30 @@
                                     <td style="color: #8b949e;">Trade Synchronisation</td>
                                     <td id="sys-sync-status" style="text-align: right; font-weight: bold;">-</td>
                                 </tr>
+                                <tr>
+                                    <td style="color: #8b949e;">Sirene</td>
+                                    <td id="sys-siren-status" style="text-align: right; font-weight: bold;">-</td>
+                                </tr>
                             </table>
                             <div id="sys-health-problems" style="margin-top: 10px; color: #ef4444; font-size: 0.85rem;"></div>
                             <div style="margin-top: 20px; border-top: 1px solid #444; padding-top: 15px;">
+                                <th:block th:if="${currentUser != null && currentUser.role == 'ROLE_ADMIN'}">
+                                    <div id="siren-paused-until" style="display: none; margin-bottom: 10px; text-align: center; color: #fbbf24; font-size: 0.85rem;"></div>
+                                    <button id="siren-resume-btn" onclick="resumeSiren()" style="display: none; width: 100%; padding: 8px 12px; margin-bottom: 8px; background: rgba(16, 185, 129, 0.15); border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 4px; color: #10b981; cursor: pointer; font-size: 0.85rem; font-weight: bold; transition: all 0.2s; align-items: center; justify-content: center; gap: 8px;" onmouseover="this.style.background='rgba(16, 185, 129, 0.25)'" onmouseout="this.style.background='rgba(16, 185, 129, 0.15)'">
+                                        🔔 Sirene jetzt wieder einschalten
+                                    </button>
+                                    <button id="siren-pause-btn" onclick="toggleSirenPauseOptions()" aria-expanded="false" aria-controls="siren-pause-options" style="width: 100%; padding: 8px 12px; margin-bottom: 8px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 4px; color: #fbbf24; cursor: pointer; font-size: 0.85rem; font-weight: bold; transition: all 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px;" onmouseover="this.style.background='rgba(245, 158, 11, 0.22)'" onmouseout="this.style.background='rgba(245, 158, 11, 0.12)'">
+                                        🔕 <span id="siren-pause-btn-label">Sirene pausieren</span>
+                                    </button>
+                                    <div id="siren-pause-options" style="display: none; margin-bottom: 8px; padding: 10px; border: 1px solid rgba(245, 158, 11, 0.25); border-radius: 4px;">
+                                        <div style="display: flex; gap: 6px;">
+                                            <button th:each="d : ${#numbers.sequence(1, 5)}" th:data-days="${d}" th:text="${d} + (${d == 1} ? ' Tag' : ' Tage')" onclick="pauseSiren(Number(this.dataset.days))" style="flex: 1; padding: 8px 0; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 4px; color: #fbbf24; cursor: pointer; font-size: 0.85rem; font-weight: bold; white-space: nowrap;" onmouseover="this.style.background='rgba(245, 158, 11, 0.3)'" onmouseout="this.style.background='rgba(245, 158, 11, 0.12)'">1 Tag</button>
+                                        </div>
+                                        <div style="margin-top: 8px; color: #8b949e; font-size: 0.75rem; line-height: 1.4;">
+                                            Schaltet sich danach automatisch wieder ein. E-Mail, Telegram und Dashboard melden weiter.
+                                        </div>
+                                    </div>
+                                </th:block>
                                 <button th:if="${currentUser != null && currentUser.role == 'ROLE_ADMIN'}" onclick="testSiren()" style="width: 100%; padding: 8px 12px; margin-bottom: 8px; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); border-radius: 4px; color: #ef4444; cursor: pointer; font-size: 0.85rem; font-weight: bold; transition: all 0.2s; display: flex; align-items: center; justify-content: center; gap: 8px;" onmouseover="this.style.background='rgba(239, 68, 68, 0.25)'" onmouseout="this.style.background='rgba(239, 68, 68, 0.15)'">
                                     🚨 Sirene Testen
                                 </button>
@@ -725,6 +746,56 @@
             
             function closeSystemStatusModal() {
                 document.getElementById('systemStatusModal').style.display = 'none';
+            }
+
+            // pausedUntil: epoch millis, 0 = siren armed
+            function renderSirenPause(pausedUntil) {
+                const paused = pausedUntil > 0;
+                document.getElementById('sys-siren-status').innerHTML = paused
+                    ? '<span style="color:#f59e0b; font-size: 1.2rem;">●</span> Pausiert'
+                    : '<span style="color:#10b981; font-size: 1.2rem;">●</span> Aktiv';
+
+                const resumeBtn = document.getElementById('siren-resume-btn');
+                if (!resumeBtn) return; // controls are only rendered for admins
+                resumeBtn.style.display = paused ? 'flex' : 'none';
+                const untilLine = document.getElementById('siren-paused-until');
+                untilLine.style.display = paused ? 'block' : 'none';
+                if (paused) {
+                    untilLine.textContent = 'Sirene pausiert bis ' + new Date(pausedUntil).toLocaleString('de-DE', {
+                        weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'
+                    }) + ' Uhr';
+                }
+                document.getElementById('siren-pause-btn-label').textContent = paused ? 'Pausendauer ändern' : 'Sirene pausieren';
+            }
+
+            function setSirenPauseOptionsVisible(visible) {
+                document.getElementById('siren-pause-options').style.display = visible ? 'block' : 'none';
+                document.getElementById('siren-pause-btn').setAttribute('aria-expanded', String(visible));
+            }
+
+            function toggleSirenPauseOptions() {
+                setSirenPauseOptionsVisible(document.getElementById('siren-pause-options').style.display === 'none');
+            }
+
+            function postSirenPause(url) {
+                fetch(url, { method: 'POST' })
+                    .then(async response => {
+                        const body = await response.json().catch(() => ({}));
+                        if (!response.ok) {
+                            throw new Error(body.message || 'HTTP status ' + response.status);
+                        }
+                        setSirenPauseOptionsVisible(false);
+                        renderSirenPause(body.sirenPausedUntil);
+                    })
+                    .catch(err => alert('❌ Sirene konnte nicht umgeschaltet werden: ' + err.message));
+            }
+
+            function pauseSiren(days) {
+                postSirenPause('/api/siren-pause?days=' + days);
+            }
+
+            function resumeSiren() {
+                postSirenPause('/api/siren-pause/clear');
             }
 
             function openSirenLogModal() {
@@ -1223,6 +1294,7 @@
                             document.getElementById('sys-sec-status').innerHTML = getDot(data.server.attackOk) + (data.server.attackOk ? ' Sicher' : ' Gefährdet');
                             document.getElementById('sys-health-status').innerHTML = getDot(data.server.healthOk) + (data.server.healthOk ? ' OK' : ' Probleme');
                             document.getElementById('sys-sync-status').innerHTML = getDot(data.server.syncOk) + ' ' + (data.server.syncStatus || 'OK');
+                            renderSirenPause(data.server.sirenPausedUntil);
                             
                             const healthProbsContainer = document.getElementById('sys-health-problems');
                             if (data.server.healthProblems && data.server.healthProblems.length > 0) {

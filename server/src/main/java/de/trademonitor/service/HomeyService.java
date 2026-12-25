@@ -14,6 +14,9 @@ public class HomeyService {
 
     private static final Logger logger = LoggerFactory.getLogger(HomeyService.class);
 
+    public static final int MIN_MUTE_DAYS = 1;
+    public static final int MAX_MUTE_DAYS = 5;
+
     private final GlobalConfigService globalConfigService;
     private final RestTemplate restTemplate;
     
@@ -52,10 +55,10 @@ public class HomeyService {
      */
     @Scheduled(fixedRate = 60000)
     public void checkAndRepeatSiren() {
-        if (activeAlarms.isEmpty()) {
+        if (activeAlarms.isEmpty() || isSirenPaused()) {
             return;
         }
-        
+
         long repeatMs = globalConfigService.getHomeyRepeatIntervalMins() * 60L * 1000L;
         if (System.currentTimeMillis() - lastSirenTime >= repeatMs) {
             logger.info("[HomeyService] Repeating siren due to active alarms: {}", activeAlarms);
@@ -88,6 +91,46 @@ public class HomeyService {
     }
 
     /**
+     * Pauses the siren for the given number of days (24 hours each), counted from now.
+     * Only the siren is silenced: alarms are still tracked, and other channels
+     * (e-mail, Telegram, dashboard) are unaffected. The end time is persisted, so the
+     * pause survives restarts. It ends by itself; if an alarm is still active then,
+     * {@link #checkAndRepeatSiren()} sounds the siren within a minute.
+     *
+     * @return end of the pause as epoch millis
+     */
+    public long pauseSiren(int days) {
+        if (days < MIN_MUTE_DAYS || days > MAX_MUTE_DAYS) {
+            throw new IllegalArgumentException(
+                    "days must be between " + MIN_MUTE_DAYS + " and " + MAX_MUTE_DAYS + ": " + days);
+        }
+        long until = System.currentTimeMillis() + java.time.Duration.ofDays(days).toMillis();
+        globalConfigService.saveSirenMutedUntil(until);
+        logger.info("[HomeyService] Siren paused for {} day(s) until {}", days, java.time.Instant.ofEpochMilli(until));
+        return until;
+    }
+
+    /**
+     * Ends a manual siren pause early.
+     */
+    public void resumeSiren() {
+        globalConfigService.saveSirenMutedUntil(0L);
+        logger.info("[HomeyService] Siren pause ended manually");
+    }
+
+    /**
+     * @return end of the running manual pause as epoch millis, or 0 if the siren is not paused
+     */
+    public long getSirenPausedUntil() {
+        long until = globalConfigService.getSirenMutedUntil();
+        return until > System.currentTimeMillis() ? until : 0L;
+    }
+
+    public boolean isSirenPaused() {
+        return getSirenPausedUntil() > 0;
+    }
+
+    /**
      * Triggers the siren immediately.
      */
     public void triggerSiren() {
@@ -95,11 +138,16 @@ public class HomeyService {
     }
 
     /**
-     * Triggers the siren, optionally bypassing the weekend quiet hours limit.
+     * Triggers the siren.
+     * @param force True to bypass the weekend quiet hours and a manual pause (siren test).
      */
     public void triggerSiren(boolean force) {
         if (!force && isSirenMutedPeriod()) {
             logger.info("[HomeyService] Siren trigger request ignored because it is during the weekend quiet hours (Saturday until Sunday 23:00).");
+            return;
+        }
+        if (!force && isSirenPaused()) {
+            logger.info("[HomeyService] Siren trigger request ignored because the siren is manually paused.");
             return;
         }
 
@@ -122,6 +170,11 @@ public class HomeyService {
         new Thread(() -> {
             for (int i = 0; i < repeatCount; i++) {
                 try {
+                    // Pausing must also stop a series that is already sounding
+                    if (!force && isSirenPaused()) {
+                        logger.info("[HomeyService] Siren series stopped because the siren was paused.");
+                        return;
+                    }
                     logger.info("Triggering Homey Siren ({}/{}) via Webhook: {}", (i + 1), repeatCount, url);
                     restTemplate.getForObject(url, String.class);
                     logger.info("Homey Siren triggered successfully.");

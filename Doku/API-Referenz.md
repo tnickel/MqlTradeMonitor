@@ -370,7 +370,23 @@ Account-Details per AJAX aktualisieren (Name, Typ, Alarm-Konfiguration).
 
 ### POST `/api/test-siren`
 
-Test der Homey-Sirene-Integration.
+Test der Homey-Sirene-Integration. Löst auch während einer Pause oder der Wochenend-Ruhe aus.
+
+---
+
+### POST `/api/siren-pause`
+
+Sirene für 1 bis 5 Tage pausieren (nur ROLE_ADMIN). Sie schaltet sich danach selbst wieder ein.
+
+**Parameter:** `days` (int, 1–5)
+
+**Antwort:** `{"sirenPausedUntil": 1783326300000}` (Epoch-Millisekunden)
+
+### POST `/api/siren-pause/clear`
+
+Pause vorzeitig beenden (nur ROLE_ADMIN).
+
+Den aktuellen Stand liefert `GET /api/stats/system-status` für Admins unter `server.sirenPausedUntil` (0 = Sirene aktiv).
 
 ---
 
