@@ -2,6 +2,13 @@
 
 Dieses Dokument beschreibt den vollständigen Prozess zur Versionsverwaltung, Kompilierung, Server-Bereitstellung und Verteilung des **TradeMonitorClient** EAs auf MQL4 und MQL5.
 
+## Release MT5 1.26 / MT4 1.15: Wiederverbindung bei geschlossenem Markt
+
+- **Fehler:** Die Wartezeit bis zum nächsten Verbindungsversuch wurde mit `TimeCurrent()` gemessen. Das ist die Zeit des letzten Kurses; an Feiertagen und Wochenenden steht sie still. Fiel der Server in dieser Zeit aus (z. B. Neustart durch ein automatisches Update), versuchte der EA es bis zur nächsten Kursbewegung nicht mehr.
+- **Jetzt:** Wartezeiten laufen über `GetTickCount()`. Zuerst 10 Versuche im Abstand von 30 Sekunden, danach alle 15 Minuten, ohne Ende.
+- Ein abgelehnter API-Key (401/403) und ein mehrfach fehlgeschlagener Erstabgleich stoppen den EA nicht mehr dauerhaft, er versucht es stündlich erneut.
+- Prüfung für beide Clients: `node mql5/tests/run-reconnect-tests.cjs`
+
 ## Release 2026-09-15: MT5 1.23 / Server 0.12.1
 
 - Behebt falsche BUY/SELL- und Öffnungsdaten, wenn der Eröffnungsdeal außerhalb des inkrementellen Zeitfensters liegt.

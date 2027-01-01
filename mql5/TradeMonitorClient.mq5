@@ -4,7 +4,7 @@
 //|                        Sends trades to monitoring server         |
 //+------------------------------------------------------------------+
 #property copyright "TradeMonitor"
-#property version   "1.25"
+#property version   "1.26"
 #property strict
 
 //--- Input parameters (defaults, overridden by config file if present)
@@ -25,7 +25,7 @@ uint GetEnvironmentVariableW(string lpName, ushort &lpBuffer[], uint nSize);
 
 //--- Config file name (stored in MQL5/Files/)
 #define CONFIG_FILE "TradeMonitorClient.cfg"
-#define EA_VERSION "1.25"
+#define EA_VERSION "1.26"
 #define HISTORY_SYNC_REVISION 1
 #define UPDATE_GUARD_FILE "TM_LastUpdateAttempt.dat"
 
@@ -53,7 +53,7 @@ bool g_tradeListSent = false;            // Whether full trade list was successf
 datetime g_tradeListSentTime = 0;        // When it was sent
 uint g_lastInitRetryTime = 0;            // Cooldown tracker for init retries (ms ticks)
 int g_initRetryCount = 0;                // Number of init trade list retry attempts
-#define MAX_INIT_RETRIES 5               // Max retries before giving up
+#define MAX_INIT_RETRIES 5               // Quick retries before falling back to hourly ones
 
 //--- History sync tracking
 string g_lastSyncedCloseTime = "";       // Last close time successfully synced to server
@@ -68,14 +68,17 @@ string GV_LAST_LOG_DATE = "";            // GlobalVariable name for persisting t
 //--- Reconnect tracking
 int g_reconnectAttempts = 0;             // Number of reconnect attempts
 bool g_extendedRetryMode = false;        // Whether we are in the 15-minute extended retry phase
-datetime g_nextRetryTime = 0;            // Timestamp for next retry attempt
+uint g_retryStartTick = 0;               // GetTickCount() when the current wait began
+uint g_retryDelayMs = 0;                 // Length of the current wait (0 = try immediately)
 int g_lastError = 0;                     // Last web request error
 bool g_authFailed = false;               // Flag when API key is invalid/unauthorized (HTTP 401/403)
+uint g_authFailedTick = 0;               // GetTickCount() when the API key was rejected
 bool g_invalidConfig = false;            // Flag when ServerURL or config is invalid
 long g_assignedAccountId = 0;            // Server-assigned virtual account ID
 
 //--- Constants
 #define LONG_RETRY_INTERVAL 900          // 15 minutes (900 seconds) for long retry mode
+#define HOURLY_RETRY_INTERVAL 3600       // Retry after a rejected API key or repeated sync failures
 
 //--- Button and Label constants
 #define BTN_RECONNECT "btnReconnectServer"
@@ -376,7 +379,7 @@ int OnInit()
    {
       g_lastError = GetLastError();
       Print("Failed to register with server - will retry every ", cfg_ReconnectIntervalSeconds, " seconds");
-      g_nextRetryTime = TimeCurrent() + cfg_ReconnectIntervalSeconds;
+      ScheduleRetry(cfg_ReconnectIntervalSeconds);
    }
    
    // Set timer for periodic updates
@@ -397,6 +400,24 @@ void OnDeinit(const int reason)
 }
 
 //+------------------------------------------------------------------+
+//| Reconnect waiting time                                             |
+//| TimeCurrent() is the time of the last quote and stands still while |
+//| the market is closed, so waits must be measured with GetTickCount. |
+//+------------------------------------------------------------------+
+void ScheduleRetry(int seconds)
+{
+   g_retryStartTick = GetTickCount();
+   g_retryDelayMs = (uint)seconds * 1000;
+}
+
+int RetrySecondsRemaining()
+{
+   uint elapsed = GetTickCount() - g_retryStartTick; // Unsigned: also correct when the counter wraps
+   if(elapsed >= g_retryDelayMs) return 0;
+   return (int)((g_retryDelayMs - elapsed + 999) / 1000);
+}
+
+//+------------------------------------------------------------------+
 //| Timer function                                                     |
 //+------------------------------------------------------------------+
 void OnTimer()
@@ -409,8 +430,16 @@ void OnTimer()
    
    if(g_authFailed)
    {
-      UpdateStatusLabel("CRITICAL: API Key Invalid (401/403)\nUpdates stopped", clrRed);
-      return;
+      if(GetTickCount() - g_authFailedTick < (uint)HOURLY_RETRY_INTERVAL * 1000)
+      {
+         UpdateStatusLabel("CRITICAL: API Key Invalid (401/403)\nRetrying hourly", clrRed);
+         return;
+      }
+      Print("API key was rejected an hour ago - trying again");
+      g_authFailed = false;
+      isRegistered = false;
+      g_extendedRetryMode = true; // Keep further failures at the long interval
+      g_retryDelayMs = 0;
    }
 
    // Check if the terminal is actually connected to the broker
@@ -430,13 +459,11 @@ void OnTimer()
    }
 
    uint currentTick = GetTickCount();
-   datetime now = TimeCurrent();
    
    // Check if we need to register / reconnect
    if(!isRegistered)
    {
-      int secondsRemaining = (int)(g_nextRetryTime - now);
-      if(secondsRemaining < 0) secondsRemaining = 0;
+      int secondsRemaining = RetrySecondsRemaining();
       
       string statusText = "";
       color statusColor = clrRed;
@@ -462,7 +489,7 @@ void OnTimer()
       UpdateStatusLabel(statusText, statusColor);
       
       // Wait for next retry time
-      if(now < g_nextRetryTime)
+      if(secondsRemaining > 0)
          return;
       
       // Perform Retry
@@ -511,13 +538,13 @@ void OnTimer()
             Print("Max normal reconnect attempts reached. Switching to 15-minute extended retry mode.");
             
             // Set next retry time to LONG interval
-            g_nextRetryTime = now + LONG_RETRY_INTERVAL;
+            ScheduleRetry(LONG_RETRY_INTERVAL);
          }
          else
          {
             // Determine next retry interval based on mode
             int interval = g_extendedRetryMode ? LONG_RETRY_INTERVAL : cfg_ReconnectIntervalSeconds;
-            g_nextRetryTime = now + interval;
+            ScheduleRetry(interval);
             
             Print("Reconnect failed. Next attempt in ", interval, " seconds.");
          }
@@ -556,15 +583,16 @@ void OnTimer()
    else
    {
       // Registered but trade list not yet sent - retry with cooldown
-      // Give up after MAX_INIT_RETRIES to avoid infinite loop
+      // After MAX_INIT_RETRIES quick attempts continue once per hour
+      int initRetryInterval = cfg_ReconnectIntervalSeconds;
       if(g_initRetryCount >= MAX_INIT_RETRIES)
       {
-         UpdateStatusLabel("Connected\nSync Failed (Max Retries)", clrRed);
-         return;
+         initRetryInterval = HOURLY_RETRY_INTERVAL;
+         UpdateStatusLabel("Connected\nSync Failed (Retrying hourly)", clrRed);
       }
       
-      // Only retry every cfg_ReconnectIntervalSeconds to avoid hammering the server
-      if(currentTick - g_lastInitRetryTime >= (uint)cfg_ReconnectIntervalSeconds * 1000)
+      // Wait between attempts to avoid hammering the server
+      if(currentTick - g_lastInitRetryTime >= (uint)initRetryInterval * 1000)
       {
          g_lastInitRetryTime = currentTick;
          g_initRetryCount++;
@@ -582,7 +610,7 @@ void OnTimer()
              g_lastError = GetLastError();
              if(g_initRetryCount >= MAX_INIT_RETRIES)
              {
-                Print("=== Max init retries (", MAX_INIT_RETRIES, ") reached. Press 'Reconnect Server' to try again. ===");
+                Print("=== Trade list send failed ", g_initRetryCount, " times. Next attempt in one hour, or press 'Reconnect Server'. ===");
              }
              else
              {
@@ -651,7 +679,7 @@ void OnChartEvent(const int id,
          g_invalidConfig = false;
          g_reconnectAttempts = 0;
          g_extendedRetryMode = false;
-         g_nextRetryTime = 0;
+         g_retryDelayMs = 0;
          UpdateStatusLabel("MQL5 Client: Connection setup", clrOrange);
          g_tradeListSent = false;
          g_tradeListSentTime = 0;
@@ -1266,7 +1294,7 @@ void SendTradeUpdate()
    
    if(!SendHttpPost(url, json))
    {
-      g_nextRetryTime = TimeCurrent() + cfg_ReconnectIntervalSeconds;
+      ScheduleRetry(cfg_ReconnectIntervalSeconds);
       isRegistered = false;  // Will trigger re-registration with backoff
    }
 }
@@ -1397,7 +1425,7 @@ void SendHeartbeat()
    }
    else
    {
-      g_nextRetryTime = TimeCurrent() + cfg_ReconnectIntervalSeconds;
+      ScheduleRetry(cfg_ReconnectIntervalSeconds);
       isRegistered = false;  // Will trigger re-registration with backoff
    }
 }
@@ -1572,8 +1600,9 @@ bool SendHttpPostWithTimeout(string url, string json, int timeout)
          
          if(res == 401 || res == 403)
           {
-             Print("CRITICAL ERROR: API Key is invalid or unauthorized (HTTP ", res, "). Sync stopped.");
+             Print("CRITICAL ERROR: API Key is invalid or unauthorized (HTTP ", res, "). Next attempt in one hour.");
              g_authFailed = true;
+             g_authFailedTick = GetTickCount();
           }
       }
       return false;
